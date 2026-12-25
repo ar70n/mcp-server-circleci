@@ -76,4 +76,65 @@ describe('HTTPClient', () => {
       );
     });
   });
+
+  describe('request timeout', () => {
+    it('passes an abort signal to fetch', async () => {
+      vi.mocked(global.fetch).mockResolvedValue(
+        new Response(JSON.stringify({ ok: true }), { status: 200 }),
+      );
+      await client.get('/test');
+      const init = vi.mocked(global.fetch).mock.calls[0][1];
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+    });
+
+    it('fails when the API never answers', async () => {
+      const slowClient = new HTTPClient(defaultBaseURL, apiPath, {
+        headers,
+        timeoutMs: 20,
+      });
+      vi.mocked(global.fetch).mockImplementation(
+        (_url, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () =>
+              reject(init.signal?.reason),
+            );
+          }),
+      );
+      await expect(slowClient.get('/test')).rejects.toThrow(
+        'CircleCI API request timed out after 20ms',
+      );
+    });
+
+    it('fails when the response body stops arriving', async () => {
+      const slowClient = new HTTPClient(defaultBaseURL, apiPath, {
+        headers,
+        timeoutMs: 20,
+      });
+      vi.mocked(global.fetch).mockImplementation((_url, init) => {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"items":'));
+            init?.signal?.addEventListener('abort', () =>
+              controller.error(init.signal?.reason),
+            );
+          },
+        });
+        return Promise.resolve(new Response(body, { status: 200 }));
+      });
+      await expect(slowClient.post('/test', { a: 1 })).rejects.toThrow(
+        'CircleCI API request timed out after 20ms',
+      );
+    });
+
+    it('keeps API errors unchanged', async () => {
+      vi.mocked(global.fetch).mockResolvedValue(
+        new Response(JSON.stringify({ message: 'Not found' }), {
+          status: 404,
+        }),
+      );
+      await expect(client.get('/test')).rejects.toThrow(
+        'CircleCI API Error: 404',
+      );
+    });
+  });
 });

@@ -1,17 +1,42 @@
+/** Default time limit for one CircleCI API request, body included. */
+export const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
+
 export class HTTPClient {
   protected baseURL: string;
   protected headers: HeadersInit;
+  protected timeoutMs: number;
 
   constructor(
     baseURL: string,
     apiPath: string,
     options?: {
       headers?: HeadersInit;
+      timeoutMs?: number;
     },
   ) {
-    const { headers } = options || {};
+    const { headers, timeoutMs } = options || {};
     this.baseURL = baseURL + apiPath;
     this.headers = headers || {};
+    this.timeoutMs = timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  }
+
+  /**
+   * Sends a request and parses the response under one deadline, so a
+   * stalled or slowly dripping response fails instead of hanging the tool.
+   */
+  protected async request<T>(url: URL, init: RequestInit): Promise<T> {
+    const signal = AbortSignal.timeout(this.timeoutMs);
+    try {
+      const response = await fetch(url.toString(), { ...init, signal });
+      return await this.handleResponse<T>(response);
+    } catch (error) {
+      if (signal.aborted) {
+        throw new Error(
+          `CircleCI API request timed out after ${this.timeoutMs}ms \nURL: ${url.toString()}`,
+        );
+      }
+      throw error;
+    }
   }
 
   /**
@@ -65,12 +90,10 @@ export class HTTPClient {
    */
   async get<T>(path: string, params?: Record<string, any>) {
     const url = this.buildURL(path, params);
-    const response = await fetch(url.toString(), {
+    return this.request<T>(url, {
       method: 'GET',
       headers: this.headers,
     });
-
-    return this.handleResponse<T>(response);
   }
 
   /**
@@ -82,13 +105,11 @@ export class HTTPClient {
     params?: Record<string, any>,
   ) {
     const url = this.buildURL(path, params);
-    const response = await fetch(url.toString(), {
+    return this.request<T>(url, {
       method: 'POST',
       headers: this.headers,
       body: data ? JSON.stringify(data) : undefined,
     });
-
-    return this.handleResponse<T>(response);
   }
 
   /**
@@ -96,12 +117,10 @@ export class HTTPClient {
    */
   async delete<T>(path: string, params?: Record<string, any>) {
     const url = this.buildURL(path, params);
-    const response = await fetch(url.toString(), {
+    return this.request<T>(url, {
       method: 'DELETE',
       headers: this.headers,
     });
-
-    return this.handleResponse<T>(response);
   }
 
   /**
@@ -113,13 +132,11 @@ export class HTTPClient {
     params?: Record<string, any>,
   ) {
     const url = this.buildURL(path, params);
-    const response = await fetch(url.toString(), {
+    return this.request<T>(url, {
       method: 'PUT',
       headers: this.headers,
       body: data ? JSON.stringify(data) : undefined,
     });
-
-    return this.handleResponse<T>(response);
   }
 
   /**
@@ -131,12 +148,10 @@ export class HTTPClient {
     params?: Record<string, any>,
   ) {
     const url = this.buildURL(path, params);
-    const response = await fetch(url.toString(), {
+    return this.request<T>(url, {
       method: 'PATCH',
       headers: this.headers,
       body: data ? JSON.stringify(data) : undefined,
     });
-
-    return this.handleResponse<T>(response);
   }
 }
